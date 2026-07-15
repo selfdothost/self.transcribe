@@ -1,0 +1,87 @@
+# self.transcribe CI — yard-native image build.
+# kaniko on bigbuild -> container.home (same pattern as self.ai / self.chat).
+# CUDA runtime image: builds the vendored self_transcribe library + the FastAPI
+# deployment wrapper (api/main.py on :8890) into one image.
+#
+# default tags: [bigbuild] is for the build job only -- lint/test explicitly
+# override to tags: [yard] (self.ai's own convention) so these lightweight
+# python:slim jobs don't queue behind the shared heavy-build runner. Found
+# while standing up self.speak's CI, which copied this file's original
+# uniform bigbuild default and got stuck queued behind a busy runner.
+
+stages: [lint, test, build, publish]
+
+include:
+  - project: 'selfshipyard/selfai/self.ai'
+    ref: main
+    file: '.gitlab/ci-templates/sync-public-alpha.yml'
+
+default:
+  tags: [bigbuild]
+
+variables:
+  IMAGE: $CI_REGISTRY_IMAGE
+
+# --- publish: mirror main -> public-alpha (GitLab + GitHub), scheduled only -
+sync:public-alpha:
+  extends: .sync-public-alpha
+  variables:
+    MIRROR_EXCLUDE_PATHS: ""
+
+# --- lint: ruff against the whole tree ---------------------------------
+# First-ever lint gate for this repo (self.transcribe rebrand). allow_failure
+# stays off deliberately -- ruff is already clean locally (verified during the
+# faster_whisper -> self_transcribe rename); flip to allow_failure: true only
+# if CI turns up findings the local run didn't catch (different ruff version
+# pinned here vs whatever's on the runner image).
+lint:ruff:
+  stage: lint
+  image: python:3.11-slim-bookworm
+  tags: [yard]
+  before_script:
+    - pip install --no-cache-dir ruff~=0.6.9
+  script:
+    - ruff check .
+
+# --- test: pytest against tests/ ----------------------------------------
+# These are real inference tests (TranscribeModel("tiny")/("tiny.en")/("base"))
+# -- they pull small Whisper models from HF at run time and run actual
+# CPU inference, not pure unit tests. allow_failure: true until a run in the
+# real CI environment confirms runner network egress to HF + timing are fine
+# (untested here -- daedalus is a no-build bastion, this suite has never run
+# in this repo's CI before). Flip to blocking once a green run is observed.
+test:pytest:
+  stage: test
+  image: python:3.11-slim-bookworm
+  tags: [yard]
+  timeout: 20m
+  before_script:
+    - apt-get update && apt-get install -y --no-install-recommends build-essential gcc python3-dev ffmpeg && rm -rf /var/lib/apt/lists/*
+    - pip install --no-cache-dir -r requirements.txt -r api/requirements.txt pytest
+  script:
+    - python -m pytest tests -q
+  allow_failure: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'
+
+build:self-transcribe:
+  stage: build
+  image:
+    name: gcr.io/kaniko-project/executor:debug
+    entrypoint: [""]
+  timeout: 1h
+  before_script:
+    - mkdir -p /kaniko/.docker
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_JOB_TOKEN" | base64 | tr -d '\n')\"}}}" > /kaniko/.docker/config.json
+  script:
+    - >
+      /kaniko/executor
+      --context "$CI_PROJECT_DIR"
+      --dockerfile Dockerfile
+      --cache=true --cache-repo "$IMAGE/cache"
+      --destination "$IMAGE:$CI_COMMIT_SHORT_SHA"
+      --destination "$IMAGE:latest"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == "main"'

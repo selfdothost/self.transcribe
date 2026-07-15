@@ -1,0 +1,59 @@
+self.transcribe
+Copyright (C) 2026 selfdothost / the self.ai contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License version 3, as published by the Free
+Software Foundation. The full text is in LICENSE.
+
+--------------------------------------------------------------------------------
+Provenance & retained upstream notice
+--------------------------------------------------------------------------------
+
+self.transcribe is a fork of SYSTRAN's faster-whisper
+(https://github.com/SYSTRAN/faster-whisper), originally licensed MIT, at
+version 1.2.1.
+
+The fork point is pinned in our history at upstream commit
+`ed9a06cd89a93e47838f564998a6c09b655d7f43` ("Adds new VAD parameters (#1386)",
+2025-11-19), the last SYSTRAN faster-whisper commit before self.ai-specific
+work began (`d29a8e8`, "feat: add self.ai deployment layer"). No upstream
+release tag exists exactly at that point; the commit hash is the precise
+reference. The full upstream git history up to that commit is preserved
+verbatim in this repo's history — nothing was squashed.
+
+The project was subsequently renamed from self.faster-whisper to
+self.transcribe as part of a full re-brand: the Python package
+`faster_whisper` was renamed to `self_transcribe`, and the main model class
+`WhisperModel` was renamed to `TranscribeModel`, throughout the vendored
+library, the API wrapper, the tests, and the benchmark scripts.
+
+The self.ai addition is a deployment layer on top: a `Dockerfile` (CUDA
+runtime image, model download dir, healthcheck) and a FastAPI wrapper
+(`api/main.py`) exposing an OpenAI-compatible `/v1/audio/transcriptions`
+endpoint over the `self_transcribe` library.
+
+--------------------------------------------------------------------------------
+Trademark disclaimer
+--------------------------------------------------------------------------------
+
+self.transcribe is not affiliated with, endorsed by, sponsored by, or
+connected to OpenAI or SYSTRAN. "Whisper" is OpenAI's name for its
+speech-recognition model architecture, referenced here only in a
+factual/technical sense (this project is CTranslate2-based inference code
+for Whisper-architecture models, historically forked from SYSTRAN's
+faster-whisper) — no OpenAI or SYSTRAN trademark, logo, or branding is used
+or implied by this project's own name.
+
+--------------------------------------------------------------------------------
+Why GPLv3 here
+--------------------------------------------------------------------------------
+
+self.ai licenses the combined work under GPLv3. MIT is one-way compatible
+with GPLv3, so the upstream code is included here under GPLv3 while its
+original MIT license text and attribution are retained verbatim in
+LICENSE.systran-mit. A GPLv3 combined work cannot be contributed back to an
+MIT upstream, so self.transcribe does not track or push to the original
+project. self.transcribe is not affiliated with, endorsed by, or connected
+to SYSTRAN.
+
+The original MIT license text is preserved verbatim in LICENSE.systran-mit.
