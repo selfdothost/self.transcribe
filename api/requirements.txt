@@ -1,3 +1,8 @@
 fastapi==0.139.0
 uvicorn[standard]==0.51.0
 python-multipart==0.0.32
+# Service-ticket auth (self.ai#25) — validates the X-Selfai-Ticket JWT
+# self.ai mints before calling /v1/audio/transcriptions. Same pin as
+# self.ai's api/requirements.txt and self.llamolotl's, so all three sides
+# of the mesh agree on the library version.
+PyJWT[crypto]==2.13.0

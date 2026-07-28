@@ -1,44 +1,57 @@
+import asyncio
 import os
 import tempfile
 from contextlib import asynccontextmanager
 from typing import Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse
+
+from api.auth import require_scope
+from api.control import build_model, primary_name, resolve_device_compute
+from api.control import router as control_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    import ctranslate2
-    from self_transcribe import TranscribeModel
-
     model_name = os.getenv("WHISPER_MODEL", "base")
     model_dir = os.getenv("WHISPER_MODEL_DIR", "/models")
 
-    try:
-        ctranslate2.get_supported_compute_types("cuda")
-        device = "cuda"
-    except Exception:
-        device = "cpu"
+    device, compute_type = resolve_device_compute()
 
-    default_compute = "float16" if device == "cuda" else "int8"
-    compute_type = os.getenv("WHISPER_COMPUTE_TYPE", default_compute)
+    # Control-surface state (see api/control.py): the model cache dir, which
+    # model is currently resident/serving (the single "loaded" one), the
+    # in-flight-pull registry, a lock serializing load/delete mutations against
+    # the resident model, and the resolved (device, compute_type) — cached here
+    # so a runtime /api/models/load reuses the SAME device the startup resolved
+    # (never re-probing), keeping load consistent with the resident model.
+    app.state.model_dir = model_dir
+    app.state.active_model = primary_name(model_name)
+    app.state.pulls = {}
+    app.state.model_lock = asyncio.Lock()
+    app.state.device = device
+    app.state.compute_type = compute_type
 
     print(f"Loading model '{model_name}' on {device} with {compute_type}...")
-    app.state.model = TranscribeModel(
-        model_name,
-        device=device,
-        compute_type=compute_type,
-        download_root=model_dir,
-    )
+    app.state.model = build_model(model_name, model_dir, device, compute_type)
     print("Model loaded.")
     yield
 
 
 app = FastAPI(title="self.transcribe STT", lifespan=lifespan)
 
-# No auth on this endpoint yet — deferred to the yard-wide ticket-based
-# service-mesh auth project (self.ai#25). This is just the request-size cap.
+# /api/* control surface the self.ai UI transcribe router drives (list, pull,
+# load, delete). Separate from the /v1 OpenAI-compatible serving surface below.
+#
+# NOT ticket-gated yet: this surface landed (!7) after the auth branch was cut,
+# so it is still open while /v1/audio/transcriptions below is gated. Tracked as
+# a follow-up — self.ai's transcribe router would need to attach a ticket to its
+# control calls in the same change.
+app.include_router(control_router)
+
+# Ticket-gated (self.ai#25, generalizing self.llamolotl#12's shipped
+# mechanism — see api/auth.py). Request-size cap below is a separate,
+# complementary control, not a substitute for the auth check.
 MAX_UPLOAD_BYTES = int(os.getenv("WHISPER_MAX_UPLOAD_BYTES", str(100 * 1024 * 1024)))
 
 
@@ -54,6 +67,7 @@ async def transcribe(
     language: Optional[str] = Form(None),
     response_format: str = Form("json"),
     temperature: float = Form(0.0),
+    _ticket_claims: dict = Depends(require_scope("audio:transcribe")),
 ):
     suffix = os.path.splitext(file.filename or "audio.wav")[1] or ".wav"
     tmp = tempfile.NamedTemporaryFile(delete=False, suffix=suffix)
