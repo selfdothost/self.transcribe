@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from typing import Optional
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
 
 from api.auth import require_scope
 from api.control import build_model, primary_name, resolve_device_compute
@@ -114,10 +114,26 @@ async def transcribe(
                 }
             )
         elif response_format == "text":
-            return JSONResponse(content=full_text, media_type="text/plain")
+            # PlainTextResponse, not JSONResponse: JSONResponse ALWAYS
+            # JSON-encodes its content, and overriding media_type only changes
+            # the label on it. That shipped a quoted, backslash-escaped body
+            # under a text/plain header, so `r.text` handed callers
+            # '"hello, world"' instead of 'hello, world' -- with a 200 and the
+            # right content-type, so nothing failed loudly.
+            return PlainTextResponse(full_text)
         else:
             return JSONResponse({"text": full_text})
 
+    except HTTPException:
+        # Re-raise untouched. HTTPException IS an Exception, so without this the
+        # generic handler below caught the 413 raised by the upload-size guard
+        # above and re-raised it as a 500, flattening the real status into the
+        # detail string ("413: file exceeds ... byte limit"). A client that sent
+        # too large a file was told the SERVER failed -- 413 is retriable after
+        # shrinking, 500 reads as "not your fault, try later" -- so anything
+        # branching on status took the wrong path. This also protects every
+        # HTTPException the handler grows in future, not just this one.
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
     finally:
